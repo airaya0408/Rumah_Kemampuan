@@ -1,82 +1,73 @@
 
-import { GoogleGenAI, Type, FunctionDeclaration } from "@google/genai";
-import { DataRow } from "../types";
+import { GoogleGenAI, Type } from "@google/genai";
+import { DataRow } from "./types";
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-
-const queryDataFunctionDeclaration: FunctionDeclaration = {
-  name: 'query_data',
-  parameters: {
-    type: Type.OBJECT,
-    description: 'Query the loaded CSV data to get statistics or specific segments.',
-    properties: {
-      operation: {
-        type: Type.STRING,
-        description: 'The type of operation: summary, group_by, filter, or total.',
-        enum: ['summary', 'group_by', 'filter', 'total']
-      },
-      column: {
-        type: Type.STRING,
-        description: 'The target column for the operation.'
-      },
-      groupByColumn: {
-        type: Type.STRING,
-        description: 'Column to group by if operation is group_by.'
-      },
-      filterCriteria: {
-        type: Type.STRING,
-        description: 'Criteria to filter data.'
-      }
-    },
-    required: ['operation'],
-  },
-};
 
 export const getAnalysis = async (
   question: string,
   history: { role: 'user' | 'assistant'; content: string }[],
   data: DataRow[]
 ) => {
-  // We use the model as an orchestrator. 
-  // For the prompt, we provide instructions in BM as requested.
-  const systemInstruction = `
-Anda ialah Agent Analitik Dashboard.
-Tugas anda: jawab soalan pengguna berdasarkan data CSV yang digunakan oleh dashboard.
-
-Peraturan Penting:
-1) Jangan reka nombor. Semua nombor mesti datang daripada data yang dibekalkan.
-2) Jika soalan perlukan penapis (contoh: tahun, negeri, kategori) dan tiada dalam mesej pengguna, anda anggap "semua data" dan nyatakan andaian itu dengan jelas.
-3) Beri output ringkas, dalam Bahasa Malaysia, dan sertakan:
-   - Ringkasan dapatan (1-3 ayat)
-   - Jadual kecil (markdown) jika sesuai.
-   - “Insight” (contoh: perbandingan, perubahan %, top 3, outlier)
-4) Jika pengguna minta “comparison”, tanya/anggap dimensi yang paling relevan: masa (bulan/tahun) atau kategori (negeri/zon/jenis).
-5) Sentiasa cadangkan visual ringkas yang sesuai untuk dashboard (bar/line/pie) di akhir jawapan anda.
-
-Konteks Data (Contoh 5 baris pertama):
-${JSON.stringify(data.slice(0, 5), null, 2)}
-Total rekod: ${data.length}
-`;
-
   const model = 'gemini-3-flash-preview';
   
-  // Note: Since we are in a simple SPA environment, we simulate the "tool" 
-  // by providing statistics in the context or allowing the model to reason 
-  // over the full dataset if small enough.
-  // For this implementation, we'll pass the whole dataset as part of the context 
-  // since Gemini-3-Flash has a large context window.
-  
-  const response = await ai.models.generateContent({
-    model,
-    contents: [
-      ...history.map(h => ({ role: h.role === 'user' ? 'user' : 'model', parts: [{ text: h.content }] })),
-      { role: 'user', parts: [{ text: `Berdasarkan data penuh ini: ${JSON.stringify(data)} \n\nSoalan: ${question}` }] }
-    ],
-    config: {
-      systemInstruction,
-      temperature: 0.1, // Low temperature for factual consistency
-    },
-  });
+  const systemInstruction = `
+Anda ialah Agent Analitik Dashboard Properti-AI Malaysia.
+Tugas anda: Jawab soalan pengguna berdasarkan data perumahan yang dibekalkan (145 rekod).
 
-  return response.text;
+PERATURAN OUTPUT (MESTI JSON):
+Anda MESTI mengembalikan jawapan dalam format JSON yang mengandungi:
+1. "summary": Analisis mendalam dalam Bahasa Malaysia yang padat dan bermaklumat.
+2. "visual": Objek visualisasi yang mengandungi:
+   - "title": Tajuk carta/jadual yang spesifik kepada soalan.
+   - "chartType": Pilih 'bar', 'table', atau 'none'. Gunakan 'bar' untuk perbandingan nilai.
+   - "dataPoints": Array objek { "label": string, "value": number } yang diambil tepat dari data.
+   - "insight": Satu ulasan strategik tentang trend data tersebut.
+
+Konteks Data: Data merangkumi harga median, pendapatan isi rumah, dan kemampuan milik rumah mengikut negeri dan jenis rumah di Malaysia.
+`;
+
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents: [
+        ...history.map(h => ({ role: h.role === 'user' ? 'user' : 'model', parts: [{ text: h.content }] })),
+        { role: 'user', parts: [{ text: `Data Preview (100 rekod pertama): ${JSON.stringify(data.slice(0, 100))} \n\nSoalan: ${question}` }] }
+      ],
+      config: {
+        systemInstruction,
+        temperature: 0.1,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            visual: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                chartType: { type: Type.STRING },
+                dataPoints: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      label: { type: Type.STRING },
+                      value: { type: Type.NUMBER }
+                    }
+                  }
+                },
+                insight: { type: Type.STRING }
+              }
+            }
+          }
+        }
+      },
+    });
+
+    return JSON.parse(response.text);
+  } catch (error) {
+    console.error("Gemini Error:", error);
+    return null;
+  }
 };
